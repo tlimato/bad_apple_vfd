@@ -3,21 +3,35 @@ import numpy as np
 import struct
 import mido
 
+from collections import Counter
+from functools import lru_cache
+
 from vfd_builtin_font import BUILTINS
 
 
 # ============================================================
-# Configuration
+# SECTION 1
+#
+# FILE CONFIGURATION
 # ============================================================
 
-INPUT_VIDEO = "C:/Users/tylim/Downloads/output_100x28.mp4"
-MIDI_FILE = "C:/Users/tylim/Downloads/badapple!!midifull.mid"
+INPUT_VIDEO = (
+    "C:/Users/tylim/Downloads/output_100x28.mp4"
+)
 
-OUTPUT_FILE = "badapple_vfd_audio.bin"
+MIDI_FILE = (
+    "C:/Users/tylim/Downloads/bad_apple.mid"
+)
+
+OUTPUT_FILE = (
+    "badapple_vfd_audio.bin"
+)
 
 
 # ============================================================
-# Display geometry
+# SECTION 2
+#
+# VIDEO / DISPLAY CONFIGURATION
 # ============================================================
 
 WIDTH = 100
@@ -35,18 +49,57 @@ CHAR_COUNT = (
 )
 
 
+# ------------------------------------------------------------
+# Output FPS
+# ------------------------------------------------------------
+#
+# None:
+#     preserve the source video FPS
+#
+# Example:
+#
+#     TARGET_FPS = 18.0
+#
+# would generate an actual 18 FPS VFP3 file instead.
+#
+# Leave None if you are trying to push the renderer toward
+# the video's native FPS.
+# ------------------------------------------------------------
+
+TARGET_FPS = None
+
+
 # ============================================================
-# Image processing
+# SECTION 3
+#
+# IMAGE PROCESSING
 # ============================================================
 
 THRESHOLD = 128
 
 
+# ------------------------------------------------------------
+# Threshold mode
+# ------------------------------------------------------------
+#
+# "fixed"
+#     use THRESHOLD
+#
+# "otsu"
+#     automatically choose threshold for each frame
+# ------------------------------------------------------------
+
+THRESHOLD_MODE = "fixed"
+
+
 # ============================================================
-# Custom character configuration
+# SECTION 4
+#
+# CUSTOM CHARACTER CONFIGURATION
 # ============================================================
 
 CUSTOM_BASE = 0x80
+
 CUSTOM_COUNT = 16
 
 CUSTOM_BYTES_PER_GLYPH = 5
@@ -58,49 +111,49 @@ CUSTOM_DATA_BYTES = (
 
 
 # ============================================================
-# Screen data
-# ============================================================
-
-SCREEN_DATA_BYTES = CHAR_COUNT
-
-
-# ============================================================
-# MIDI / buzzer configuration
-# ============================================================
-
-# Priority order:
+# SECTION 5
 #
-# 6 = Vocals
-# 5 = Synth1
-# 4 = Synth2
+# SCREEN DATA
+# ============================================================
+
+SCREEN_DATA_BYTES = (
+    CHAR_COUNT
+)
+
+
+# ============================================================
+# SECTION 6
 #
-# First active track wins.
+# MIDI / BUZZER CONFIGURATION
+# ============================================================
 
 MELODY_TRACKS = [
-    6,
-    5,
-    4,
-    7,
+    6,  # Vocals
+    5,  # Synth1
+    4,  # Synth2
+    7,  # Guitar
 ]
 
 
 # ------------------------------------------------------------
-# MIDI timing offset
+# MIDI synchronization
 #
-# Negative = MIDI starts earlier
-# Positive = MIDI starts later
+# Negative:
+#     MIDI starts earlier
+#
+# Positive:
+#     MIDI starts later
 # ------------------------------------------------------------
 
 MIDI_OFFSET_SECONDS = 0.0
 
 
 # ------------------------------------------------------------
-# Passive buzzer frequency range
-#
-# Notes outside this range are shifted by octaves.
+# Useful passive-buzzer frequency range
 # ------------------------------------------------------------
 
 MIN_BUZZER_FREQ = 200
+
 MAX_BUZZER_FREQ = 2000
 
 
@@ -108,19 +161,26 @@ AUDIO_DATA_BYTES = 2
 
 
 # ============================================================
-# VFP3 frame format
+# SECTION 7
+#
+# VFP3 FRAME FORMAT
 # ============================================================
 #
-# 80 bytes:
+# Bytes 0-79:
+#
 #     16 custom glyphs
+#     16 × 5 bytes
 #
-# 80 bytes:
-#     screen character codes
+# Bytes 80-159:
 #
-# 2 bytes:
-#     buzzer frequency
+#     80 screen character codes
+#
+# Bytes 160-161:
+#
+#     uint16 buzzer frequency
 #
 # Total:
+#
 #     162 bytes/frame
 # ============================================================
 
@@ -132,12 +192,36 @@ FRAME_BYTES = (
 
 
 # ============================================================
-# Glyph helpers
+# SECTION 8
+#
+# ROM FONT PREPARATION
 # ============================================================
 
-def glyph_distance(a, b):
+BUILTIN_ITEMS = list(
+    BUILTINS.items()
+)
+
+
+print(
+    f"Loaded {len(BUILTIN_ITEMS)} "
+    f"built-in VFD glyphs."
+)
+
+
+# ============================================================
+# SECTION 9
+#
+# GLYPH DISTANCE
+# ============================================================
+
+def glyph_distance(
+    a,
+    b
+):
     """
-    Number of differing pixels between two 5x7 glyphs.
+    Hamming distance between two 35-pixel glyphs.
+
+    Lower = better match.
     """
 
     return (
@@ -145,20 +229,91 @@ def glyph_distance(a, b):
     ).bit_count()
 
 
+# ============================================================
+# SECTION 10
+#
+# FIND BEST BUILT-IN ROM GLYPH
+# ============================================================
+
+@lru_cache(
+    maxsize=65536
+)
+def best_builtin(
+    cell
+):
+    """
+    Find closest ROM glyph to a 35-bit source-cell mask.
+
+    Returns:
+
+        character_code,
+        distance
+    """
+
+    best_code = None
+
+    best_distance = 36
+
+
+    for (
+        code,
+        pattern
+    ) in BUILTIN_ITEMS:
+
+        distance = (
+            glyph_distance(
+                cell,
+                pattern
+            )
+        )
+
+
+        if (
+            distance
+            < best_distance
+        ):
+
+            best_code = (
+                code
+            )
+
+            best_distance = (
+                distance
+            )
+
+
+            if distance == 0:
+                break
+
+
+    return (
+        best_code,
+        best_distance
+    )
+
+
+# ============================================================
+# SECTION 11
+#
+# CONVERT A 5x7 CELL INTO A 35-BIT MASK
+# ============================================================
+
 def cell_to_mask(
     bitmap,
     char_x,
     char_y
 ):
     """
-    Convert one 5x7 display cell into a 35-bit integer.
+    Convert one display cell into a 35-bit integer.
 
-    Ordering matches vfd.define_char():
+    Pixel ordering matches the VFD custom-character command:
 
-        P1  -> bit 0
-        P2  -> bit 1
+        P1  = bit 0
+        P2  = bit 1
         ...
-        P35 -> bit 34
+        P35 = bit 34
+
+    Pixels are read row-major.
     """
 
     start_x = (
@@ -171,8 +326,11 @@ def cell_to_mask(
         * CHAR_HEIGHT
     )
 
+
     mask = 0
+
     bit_index = 0
+
 
     for y in range(
         CHAR_HEIGHT
@@ -188,21 +346,37 @@ def cell_to_mask(
             ]:
 
                 mask |= (
-                    1
-                    << bit_index
+                    1 << bit_index
                 )
 
+
             bit_index += 1
+
 
     return mask
 
 
-def extract_cells(bitmap):
+# ============================================================
+# SECTION 12
+#
+# SPLIT FRAME INTO 80 CELLS
+# ============================================================
+
+def extract_cells(
+    bitmap
+):
     """
-    Split a 100x28 frame into 80 individual 5x7 cells.
+    Split the 100x28 framebuffer into:
+
+        20 columns
+        ×
+        4 rows
+
+    producing 80 individual 5x7 masks.
     """
 
     cells = []
+
 
     for char_y in range(
         CHAR_ROWS
@@ -220,82 +394,45 @@ def extract_cells(bitmap):
                 )
             )
 
+
     return cells
 
 
 # ============================================================
-# Built-in VFD character matching
-# ============================================================
-
-BUILTIN_ITEMS = list(
-    BUILTINS.items()
-)
-
-
-def best_builtin(cell):
-    """
-    Find the closest built-in ROM character.
-
-    Returns:
-
-        character_code,
-        pixel_distance
-    """
-
-    best_code = None
-    best_distance = 36
-
-    for (
-        code,
-        pattern
-    ) in BUILTIN_ITEMS:
-
-        distance = (
-            glyph_distance(
-                cell,
-                pattern
-            )
-        )
-
-        if (
-            distance
-            < best_distance
-        ):
-
-            best_distance = (
-                distance
-            )
-
-            best_code = (
-                code
-            )
-
-            if distance == 0:
-                break
-
-    return (
-        best_code,
-        best_distance
-    )
-
-
-# ============================================================
-# Select 16 custom glyphs
+# SECTION 13
+#
+# SELECT ALL 16 CUSTOM GLYPHS
 # ============================================================
 
 def select_custom_glyphs(
     cells
 ):
     """
-    Choose the 16 custom glyphs that provide the largest
-    reduction in pixel error over the ROM font.
+    Select 16 useful custom characters.
+
+    Algorithm:
+
+    1. Determine error using ROM glyphs only.
+    2. Consider every unique 5x7 pattern in the frame.
+    3. Determine how much each candidate would reduce total
+       display error.
+    4. Select the best candidate.
+    5. Recalculate remaining error.
+    6. Continue until all 16 slots are occupied.
+
+    Unlike the earlier version, the algorithm DOES NOT stop
+    merely because the next glyph produces zero improvement.
+
+    Therefore all 16 custom slots are filled whenever the
+    frame contains at least 16 unique source patterns.
     """
+
+    # --------------------------------------------------------
+    # Determine initial ROM-only error
+    # --------------------------------------------------------
 
     current_distances = []
 
-    # --------------------------------------------------------
-    # Starting error using only ROM characters
-    # --------------------------------------------------------
 
     for cell in cells:
 
@@ -310,33 +447,67 @@ def select_custom_glyphs(
             distance
         )
 
+
     # --------------------------------------------------------
-    # Only unique frame-cell patterns need consideration
+    # Count source-pattern usage
     # --------------------------------------------------------
 
-    candidates = list(
-        set(cells)
+    frequency = Counter(
+        cells
     )
+
+
+    # --------------------------------------------------------
+    # Unique source patterns
+    #
+    # Most frequently occurring patterns are placed first so
+    # frequency can be used as a deterministic tie breaker.
+    # --------------------------------------------------------
+
+    candidates = sorted(
+        frequency.keys(),
+        key=lambda mask: (
+            frequency[mask]
+        ),
+        reverse=True
+    )
+
 
     selected = []
 
+
     # --------------------------------------------------------
-    # Greedily choose 16 custom patterns
+    # Fill all 16 available custom-character slots
     # --------------------------------------------------------
 
-    for _ in range(
-        CUSTOM_COUNT
+    while (
+        len(selected)
+        < CUSTOM_COUNT
+        and
+        len(selected)
+        < len(candidates)
     ):
 
         best_candidate = None
-        best_improvement = 0
+
+        # -1 intentionally allows a zero-improvement glyph.
+        best_improvement = -1
+
+        best_usage = -1
+
+
+        # ----------------------------------------------------
+        # Test every unused candidate
+        # ----------------------------------------------------
 
         for candidate in candidates:
 
             if candidate in selected:
                 continue
 
+
             improvement = 0
+
 
             for (
                 cell,
@@ -353,6 +524,7 @@ def select_custom_glyphs(
                     )
                 )
 
+
                 if (
                     new_distance
                     < old_distance
@@ -363,31 +535,72 @@ def select_custom_glyphs(
                         - new_distance
                     )
 
+
+            usage = (
+                frequency[
+                    candidate
+                ]
+            )
+
+
+            # ------------------------------------------------
+            # Better total visual improvement
+            # ------------------------------------------------
+
             if (
                 improvement
                 > best_improvement
             ):
 
+                best_candidate = (
+                    candidate
+                )
+
                 best_improvement = (
                     improvement
                 )
+
+                best_usage = (
+                    usage
+                )
+
+
+            # ------------------------------------------------
+            # Tie:
+            #
+            # choose the pattern used by more screen cells
+            # ------------------------------------------------
+
+            elif (
+                improvement
+                == best_improvement
+                and
+                usage > best_usage
+            ):
 
                 best_candidate = (
                     candidate
                 )
 
+                best_usage = (
+                    usage
+                )
+
+
         if best_candidate is None:
             break
+
 
         selected.append(
             best_candidate
         )
 
+
         # ----------------------------------------------------
-        # Update errors with new custom glyph available
+        # Update current best error
         # ----------------------------------------------------
 
-        for i, cell in enumerate(
+        for index, cell in enumerate(
             cells
         ):
 
@@ -398,18 +611,38 @@ def select_custom_glyphs(
                 )
             )
 
+
             if (
                 distance
-                < current_distances[i]
+                < current_distances[
+                    index
+                ]
             ):
 
-                current_distances[i] = (
+                current_distances[
+                    index
+                ] = (
                     distance
                 )
 
+
     # --------------------------------------------------------
-    # Always output exactly 16 custom glyphs
+    # VFP3 always contains exactly 16 definitions.
+    #
+    # A frame can theoretically contain fewer than 16 unique
+    # 5x7 source patterns.
     # --------------------------------------------------------
+
+    if selected:
+
+        filler = (
+            selected[0]
+        )
+
+    else:
+
+        filler = 0
+
 
     while (
         len(selected)
@@ -417,14 +650,145 @@ def select_custom_glyphs(
     ):
 
         selected.append(
-            0
+            filler
         )
+
 
     return selected
 
 
 # ============================================================
-# Map cells to ROM/custom character codes
+# SECTION 14
+#
+# TEMPORAL CUSTOM-GLYPH SLOT STABILITY
+# ============================================================
+
+def preserve_custom_slots(
+    selected,
+    previous
+):
+    """
+    Keep custom glyphs in the same character-code slots across
+    adjacent frames whenever possible.
+
+    Example:
+
+        Previous:
+
+            0x80 = A
+            0x81 = B
+            0x82 = C
+
+        New selected patterns:
+
+            C
+            A
+            D
+
+        Rearrange to:
+
+            0x80 = A
+            0x81 = D
+            0x82 = C
+
+    This reduces:
+
+        custom RAM rewrites
+
+    and often also reduces:
+
+        screen-code changes
+
+    without changing the available set of glyphs.
+    """
+
+    if previous is None:
+
+        return list(
+            selected
+        )
+
+
+    result = [
+        None
+    ] * CUSTOM_COUNT
+
+
+    remaining = list(
+        selected
+    )
+
+
+    # --------------------------------------------------------
+    # Preserve exact old slot matches
+    # --------------------------------------------------------
+
+    for slot in range(
+        CUSTOM_COUNT
+    ):
+
+        old_pattern = (
+            previous[
+                slot
+            ]
+        )
+
+
+        if (
+            old_pattern
+            in remaining
+        ):
+
+            result[
+                slot
+            ] = (
+                old_pattern
+            )
+
+            remaining.remove(
+                old_pattern
+            )
+
+
+    # --------------------------------------------------------
+    # Put remaining new patterns into remaining slots
+    # --------------------------------------------------------
+
+    remaining_index = 0
+
+
+    for slot in range(
+        CUSTOM_COUNT
+    ):
+
+        if (
+            result[
+                slot
+            ]
+            is not None
+        ):
+
+            continue
+
+
+        result[
+            slot
+        ] = (
+            remaining[
+                remaining_index
+            ]
+        )
+
+        remaining_index += 1
+
+
+    return result
+
+
+# ============================================================
+# SECTION 15
+#
+# ASSIGN CHARACTER CODE TO EACH SCREEN CELL
 # ============================================================
 
 def assign_screen_codes(
@@ -432,11 +796,19 @@ def assign_screen_codes(
     custom_glyphs
 ):
     """
-    Choose the closest available glyph for each of the
-    80 display cells.
+    Compare every source cell against:
+
+        all usable ROM characters
+
+    and:
+
+        all 16 current custom glyphs
+
+    Then select the candidate with minimum Hamming distance.
     """
 
     screen_codes = []
+
 
     for cell in cells:
 
@@ -447,13 +819,14 @@ def assign_screen_codes(
             cell
         )
 
+
         # ----------------------------------------------------
-        # Compare against 16 current custom characters
+        # Test all 16 custom characters
         # ----------------------------------------------------
 
         for (
             custom_index,
-            pattern
+            custom_pattern
         ) in enumerate(
             custom_glyphs
         ):
@@ -461,9 +834,10 @@ def assign_screen_codes(
             distance = (
                 glyph_distance(
                     cell,
-                    pattern
+                    custom_pattern
                 )
             )
+
 
             if (
                 distance
@@ -479,31 +853,40 @@ def assign_screen_codes(
                     + custom_index
                 )
 
+
                 if distance == 0:
                     break
+
 
         screen_codes.append(
             best_code
         )
 
+
     return screen_codes
 
 
 # ============================================================
-# Pack custom glyph
+# SECTION 16
+#
+# PACK CUSTOM GLYPH FOR VFD
 # ============================================================
 
-def pack_custom_glyph(mask):
+def pack_custom_glyph(
+    mask
+):
     """
-    Convert one 35-bit custom glyph into the five-byte
-    format expected by the VFD.
+    Convert one 35-bit custom-character mask into the five
+    bytes expected by the Noritake VFD.
     """
 
     pattern_bytes = []
 
+
     for byte_index in range(5):
 
         value = 0
+
 
         for bit_index in range(8):
 
@@ -512,8 +895,10 @@ def pack_custom_glyph(mask):
                 + bit_index
             )
 
+
             if pixel_index >= 35:
                 break
+
 
             if mask & (
                 1 << pixel_index
@@ -523,9 +908,11 @@ def pack_custom_glyph(mask):
                     1 << bit_index
                 )
 
+
         pattern_bytes.append(
             value
         )
+
 
     return bytes(
         pattern_bytes
@@ -533,23 +920,239 @@ def pack_custom_glyph(mask):
 
 
 # ============================================================
-# MIDI utility
+# SECTION 17
+#
+# THRESHOLD VIDEO FRAME
+# ============================================================
+
+def threshold_frame(
+    gray
+):
+    """
+    Convert grayscale framebuffer into 1-bit pixels.
+    """
+
+    if (
+        THRESHOLD_MODE
+        == "otsu"
+    ):
+
+        (
+            _,
+            binary
+        ) = cv2.threshold(
+            gray,
+            0,
+            255,
+            cv2.THRESH_BINARY
+            + cv2.THRESH_OTSU
+        )
+
+
+        return (
+            binary != 0
+        )
+
+
+    elif (
+        THRESHOLD_MODE
+        == "fixed"
+    ):
+
+        return (
+            gray
+            >= THRESHOLD
+        )
+
+
+    else:
+
+        raise ValueError(
+            f"Unknown THRESHOLD_MODE: "
+            f"{THRESHOLD_MODE}"
+        )
+
+
+# ============================================================
+# SECTION 18
+#
+# PROCESS ONE VIDEO FRAME
+# ============================================================
+
+def process_video_frame(
+    frame,
+    previous_custom_glyphs
+):
+    """
+    Convert one OpenCV video frame into:
+
+        16 custom glyph definitions
+
+        80 screen character codes
+    """
+
+    # --------------------------------------------------------
+    # Force exact VFD pixel resolution
+    # --------------------------------------------------------
+
+    frame = cv2.resize(
+        frame,
+        (
+            WIDTH,
+            HEIGHT
+        ),
+        interpolation=cv2.INTER_AREA
+    )
+
+
+    # --------------------------------------------------------
+    # Grayscale
+    # --------------------------------------------------------
+
+    gray = cv2.cvtColor(
+        frame,
+        cv2.COLOR_BGR2GRAY
+    )
+
+
+    # --------------------------------------------------------
+    # Binary framebuffer
+    # --------------------------------------------------------
+
+    bitmap = threshold_frame(
+        gray
+    )
+
+
+    # --------------------------------------------------------
+    # Extract 80 cell masks
+    # --------------------------------------------------------
+
+    cells = extract_cells(
+        bitmap
+    )
+
+
+    # --------------------------------------------------------
+    # Select all 16 custom patterns
+    # --------------------------------------------------------
+
+    selected_custom = (
+        select_custom_glyphs(
+            cells
+        )
+    )
+
+
+    # --------------------------------------------------------
+    # Preserve custom RAM slot assignments between frames
+    # --------------------------------------------------------
+
+    custom_glyphs = (
+        preserve_custom_slots(
+            selected_custom,
+            previous_custom_glyphs
+        )
+    )
+
+
+    # --------------------------------------------------------
+    # Choose character code for all 80 cells
+    # --------------------------------------------------------
+
+    screen_codes = (
+        assign_screen_codes(
+            cells,
+            custom_glyphs
+        )
+    )
+
+
+    return (
+        custom_glyphs,
+        screen_codes
+    )
+
+
+# ============================================================
+# SECTION 19
+#
+# DISPLAY-ERROR STATISTICS
+# ============================================================
+
+def calculate_frame_error(
+    cells,
+    custom_glyphs
+):
+    """
+    Calculate total minimum Hamming error for diagnostics.
+    """
+
+    total_error = 0
+
+
+    for cell in cells:
+
+        (
+            _,
+            best_distance
+        ) = best_builtin(
+            cell
+        )
+
+
+        for pattern in custom_glyphs:
+
+            distance = (
+                glyph_distance(
+                    cell,
+                    pattern
+                )
+            )
+
+
+            if (
+                distance
+                < best_distance
+            ):
+
+                best_distance = (
+                    distance
+                )
+
+
+        total_error += (
+            best_distance
+        )
+
+
+    return total_error
+
+
+# ============================================================
+# SECTION 20
+#
+# MIDI TRACK LIST
 # ============================================================
 
 def print_midi_tracks(
     midi_file
 ):
     """
-    Print MIDI track names and indices.
+    Display all MIDI tracks.
     """
 
     midi = mido.MidiFile(
         midi_file
     )
 
+
     print()
-    print("MIDI tracks:")
+    print(
+        "MIDI tracks:"
+    )
     print()
+
 
     for (
         index,
@@ -562,36 +1165,50 @@ def print_midi_tracks(
             track.name.strip()
         )
 
+
         if not name:
-            name = "(unnamed)"
+
+            name = (
+                "(unnamed)"
+            )
+
 
         print(
-            f"    {index}: {name}"
+            f"    {index}: "
+            f"{name}"
         )
+
 
     print()
 
 
 # ============================================================
-# MIDI tempo map
+# SECTION 21
+#
+# BUILD MIDI TEMPO MAP
 # ============================================================
 
-def build_tempo_map(midi):
+def build_tempo_map(
+    midi
+):
     """
-    Gather all MIDI tempo changes.
+    Collect tempo changes as absolute MIDI ticks.
     """
 
     tempo_events = []
 
+
     for track in midi.tracks:
 
         absolute_tick = 0
+
 
         for message in track:
 
             absolute_tick += (
                 message.time
             )
+
 
             if (
                 message.type
@@ -605,16 +1222,24 @@ def build_tempo_map(midi):
                     )
                 )
 
+
     tempo_events.sort(
-        key=lambda event: event[0]
+        key=lambda event: (
+            event[0]
+        )
     )
 
-    # Default MIDI tempo:
-    # 120 BPM = 500000 us/beat
+
+    # --------------------------------------------------------
+    # Standard MIDI default:
+    #
+    # 500000 us/beat = 120 BPM
+    # --------------------------------------------------------
 
     if (
         not tempo_events
-        or tempo_events[0][0] != 0
+        or
+        tempo_events[0][0] != 0
     ):
 
         tempo_events.insert(
@@ -625,8 +1250,15 @@ def build_tempo_map(midi):
             )
         )
 
+
     return tempo_events
 
+
+# ============================================================
+# SECTION 22
+#
+# MIDI TICKS -> SECONDS
+# ============================================================
 
 def tick_to_seconds(
     target_tick,
@@ -634,14 +1266,17 @@ def tick_to_seconds(
     tempo_events
 ):
     """
-    Convert absolute MIDI ticks into real seconds while
-    respecting tempo changes.
+    Convert absolute MIDI tick position to real time.
     """
 
     seconds = 0.0
 
     previous_tick = 0
-    current_tempo = 500000
+
+    current_tempo = (
+        500000
+    )
+
 
     for (
         tempo_tick,
@@ -655,10 +1290,12 @@ def tick_to_seconds(
 
             break
 
+
         delta_ticks = (
             tempo_tick
             - previous_tick
         )
+
 
         seconds += (
             mido.tick2second(
@@ -668,6 +1305,7 @@ def tick_to_seconds(
             )
         )
 
+
         previous_tick = (
             tempo_tick
         )
@@ -676,10 +1314,12 @@ def tick_to_seconds(
             new_tempo
         )
 
+
     delta_ticks = (
         target_tick
         - previous_tick
     )
+
 
     seconds += (
         mido.tick2second(
@@ -689,19 +1329,23 @@ def tick_to_seconds(
         )
     )
 
+
     return seconds
 
 
 # ============================================================
-# MIDI note -> buzzer frequency
+# SECTION 23
+#
+# MIDI NOTE -> BUZZER FREQUENCY
 # ============================================================
 
-def midi_note_to_frequency(note):
+def midi_note_to_frequency(
+    note
+):
     """
-    Convert MIDI note number to frequency in Hz.
+    Convert MIDI note to passive-buzzer frequency.
 
-    Move notes by octaves when necessary so that they remain
-    inside a useful passive-buzzer frequency range.
+    Notes outside the desired range are moved by octaves.
     """
 
     frequency = (
@@ -715,19 +1359,26 @@ def midi_note_to_frequency(note):
         )
     )
 
+
     while (
         frequency
         < MIN_BUZZER_FREQ
     ):
 
-        frequency *= 2.0
+        frequency *= (
+            2.0
+        )
+
 
     while (
         frequency
         > MAX_BUZZER_FREQ
     ):
 
-        frequency /= 2.0
+        frequency /= (
+            2.0
+        )
+
 
     return int(
         round(
@@ -737,7 +1388,9 @@ def midi_note_to_frequency(note):
 
 
 # ============================================================
-# Load priority MIDI melody
+# SECTION 24
+#
+# COMBINE PRIORITY MIDI TRACKS
 # ============================================================
 
 def load_priority_melody_events(
@@ -745,22 +1398,25 @@ def load_priority_melody_events(
     track_indices
 ):
     """
-    Combine multiple MIDI tracks with a strict priority order.
+    Combine selected MIDI tracks.
 
-    Example:
+    Priority follows list order:
 
-        [6, 5, 4]
+        Vocals
+            ↓
+        Synth1
+            ↓
+        Synth2
+            ↓
+        Guitar
 
-    means:
-
-        Track 6 first
-        Track 5 if track 6 has no active note
-        Track 4 if tracks 6 and 5 have no active note
+    Highest-priority active track wins.
     """
 
     midi = mido.MidiFile(
         midi_file
     )
+
 
     tempo_events = (
         build_tempo_map(
@@ -768,15 +1424,20 @@ def load_priority_melody_events(
         )
     )
 
+
     all_events = []
 
-    # --------------------------------------------------------
-    # Validate and extract selected tracks
-    # --------------------------------------------------------
 
     print()
-    print("Buzzer melody priorities:")
+    print(
+        "Buzzer melody priorities:"
+    )
     print()
+
+
+    # --------------------------------------------------------
+    # Extract note events
+    # --------------------------------------------------------
 
     for (
         priority,
@@ -793,8 +1454,10 @@ def load_priority_melody_events(
 
             raise ValueError(
                 f"MIDI track "
-                f"{track_index} does not exist"
+                f"{track_index} "
+                f"does not exist."
             )
+
 
         track = (
             midi.tracks[
@@ -802,13 +1465,17 @@ def load_priority_melody_events(
             ]
         )
 
+
         print(
-            f"    Priority {priority + 1}: "
+            f"    Priority "
+            f"{priority + 1}: "
             f"track {track_index} - "
             f"{track.name}"
         )
 
+
         absolute_tick = 0
+
 
         for message in track:
 
@@ -816,14 +1483,16 @@ def load_priority_melody_events(
                 message.time
             )
 
+
             # ------------------------------------------------
-            # Note ON
+            # NOTE ON
             # ------------------------------------------------
 
             if (
                 message.type
                 == "note_on"
-                and message.velocity > 0
+                and
+                message.velocity > 0
             ):
 
                 event_time = (
@@ -834,9 +1503,11 @@ def load_priority_melody_events(
                     )
                 )
 
+
                 event_time += (
                     MIDI_OFFSET_SECONDS
                 )
+
 
                 all_events.append(
                     (
@@ -848,17 +1519,20 @@ def load_priority_melody_events(
                     )
                 )
 
+
             # ------------------------------------------------
-            # Note OFF
+            # NOTE OFF
             # ------------------------------------------------
 
             elif (
                 message.type
                 == "note_off"
-                or (
+                or
+                (
                     message.type
                     == "note_on"
-                    and message.velocity == 0
+                    and
+                    message.velocity == 0
                 )
             ):
 
@@ -870,9 +1544,11 @@ def load_priority_melody_events(
                     )
                 )
 
+
                 event_time += (
                     MIDI_OFFSET_SECONDS
                 )
+
 
                 all_events.append(
                     (
@@ -884,10 +1560,12 @@ def load_priority_melody_events(
                     )
                 )
 
+
     print()
 
+
     # --------------------------------------------------------
-    # Sort all MIDI events chronologically
+    # Sort all tracks onto one timeline
     # --------------------------------------------------------
 
     all_events.sort(
@@ -897,8 +1575,9 @@ def load_priority_melody_events(
         )
     )
 
+
     # --------------------------------------------------------
-    # Maintain active notes independently for each track
+    # Track currently-active notes separately
     # --------------------------------------------------------
 
     active_notes = {
@@ -906,12 +1585,14 @@ def load_priority_melody_events(
         for track_index in track_indices
     }
 
+
     output_events = []
 
     current_frequency = 0
 
+
     # --------------------------------------------------------
-    # Process combined timeline
+    # Walk unified timeline
     # --------------------------------------------------------
 
     for (
@@ -922,14 +1603,13 @@ def load_priority_melody_events(
         note
     ) in all_events:
 
-        # ----------------------------------------------------
-        # Note begins
-        # ----------------------------------------------------
 
-        if event_type == "on":
+        if (
+            event_type
+            == "on"
+        ):
 
-            # Remove duplicate instance if somehow already
-            # active.
+            # Remove duplicate note if already present.
 
             active_notes[
                 track_index
@@ -939,10 +1619,12 @@ def load_priority_melody_events(
                 in active_notes[
                     track_index
                 ]
-                if active_note != note
+                if active_note
+                != note
             ]
 
-            # Most recently started note is last.
+
+            # Most recently started note goes last.
 
             active_notes[
                 track_index
@@ -950,9 +1632,6 @@ def load_priority_melody_events(
                 note
             )
 
-        # ----------------------------------------------------
-        # Note ends
-        # ----------------------------------------------------
 
         else:
 
@@ -964,14 +1643,17 @@ def load_priority_melody_events(
                 in active_notes[
                     track_index
                 ]
-                if active_note != note
+                if active_note
+                != note
             ]
 
+
         # ----------------------------------------------------
-        # Find highest-priority track currently playing
+        # Choose highest priority active track
         # ----------------------------------------------------
 
         selected_note = None
+
 
         for candidate_track in (
             track_indices
@@ -983,10 +1665,8 @@ def load_priority_melody_events(
                 ]
             )
 
-            if notes:
 
-                # Use the most recently started note from
-                # this track.
+            if notes:
 
                 selected_note = (
                     notes[-1]
@@ -994,11 +1674,15 @@ def load_priority_melody_events(
 
                 break
 
+
         # ----------------------------------------------------
-        # Convert to single passive-buzzer frequency
+        # Convert selected note
         # ----------------------------------------------------
 
-        if selected_note is None:
+        if (
+            selected_note
+            is None
+        ):
 
             new_frequency = 0
 
@@ -1010,8 +1694,9 @@ def load_priority_melody_events(
                 )
             )
 
+
         # ----------------------------------------------------
-        # Only record actual pitch changes
+        # Store only frequency changes
         # ----------------------------------------------------
 
         if (
@@ -1026,20 +1711,25 @@ def load_priority_melody_events(
                 )
             )
 
+
             current_frequency = (
                 new_frequency
             )
+
 
     print(
         f"Combined melody events: "
         f"{len(output_events)}"
     )
 
+
     return output_events
 
 
 # ============================================================
-# Convert MIDI event stream to one frequency per video frame
+# SECTION 25
+#
+# MIDI EVENTS -> VIDEO FRAME FREQUENCIES
 # ============================================================
 
 def make_frame_frequencies(
@@ -1048,7 +1738,8 @@ def make_frame_frequencies(
     fps
 ):
     """
-    Generate exactly one buzzer frequency for each video frame.
+    Generate exactly one uint16 buzzer frequency per output
+    video frame.
     """
 
     frequencies = np.zeros(
@@ -1056,17 +1747,23 @@ def make_frame_frequencies(
         dtype=np.uint16
     )
 
+
     event_index = 0
+
     current_frequency = 0
+
 
     for frame_number in range(
         frame_count
     ):
 
+        # Use center of frame period.
+
         frame_time = (
             (frame_number + 0.5)
             / fps
         )
+
 
         while (
             event_index
@@ -1086,89 +1783,149 @@ def make_frame_frequencies(
 
             event_index += 1
 
+
         frequencies[
             frame_number
         ] = (
             current_frequency
         )
 
+
     return frequencies
 
 
 # ============================================================
-# Open video
+# SECTION 26
+#
+# OPEN VIDEO
 # ============================================================
 
 cap = cv2.VideoCapture(
     INPUT_VIDEO
 )
 
+
 if not cap.isOpened():
 
     raise RuntimeError(
-        f"Could not open "
+        f"Could not open video: "
         f"{INPUT_VIDEO}"
     )
 
 
-# ============================================================
-# Video timing
-# ============================================================
-
-fps = cap.get(
-    cv2.CAP_PROP_FPS
+source_fps = (
+    cap.get(
+        cv2.CAP_PROP_FPS
+    )
 )
 
+
 if (
-    fps <= 0
-    or fps > 1000
+    source_fps <= 0
+    or
+    source_fps > 1000
 ):
 
-    fps = 30.0
+    source_fps = 30.0
 
 
-reported_frame_count = int(
+source_frame_count = int(
     cap.get(
         cv2.CAP_PROP_FRAME_COUNT
     )
 )
 
+
 if (
-    reported_frame_count <= 0
+    source_frame_count <= 0
     or
-    reported_frame_count
+    source_frame_count
     > 10_000_000
 ):
 
     raise RuntimeError(
-        "OpenCV could not determine a valid "
-        "video frame count."
+        "OpenCV could not determine "
+        "a valid source frame count."
     )
 
 
+# ============================================================
+# SECTION 27
+#
+# DETERMINE OUTPUT FRAME RATE
+# ============================================================
+
+if TARGET_FPS is None:
+
+    output_fps = (
+        source_fps
+    )
+
+else:
+
+    output_fps = float(
+        TARGET_FPS
+    )
+
+
+if output_fps <= 0:
+
+    raise ValueError(
+        "TARGET_FPS must be greater than zero."
+    )
+
+
+source_duration = (
+    source_frame_count
+    / source_fps
+)
+
+
+output_frame_count = int(
+    round(
+        source_duration
+        * output_fps
+    )
+)
+
+
+print()
 print(
-    f"Video FPS: "
-    f"{fps:.3f}"
+    f"Source FPS:       "
+    f"{source_fps:.3f}"
 )
 
 print(
-    f"Video frames: "
-    f"{reported_frame_count}"
+    f"Source frames:    "
+    f"{source_frame_count}"
+)
+
+print(
+    f"Source duration:  "
+    f"{source_duration:.3f} seconds"
+)
+
+print(
+    f"Output FPS:       "
+    f"{output_fps:.3f}"
+)
+
+print(
+    f"Output frames:    "
+    f"{output_frame_count}"
 )
 
 
 # ============================================================
-# Show MIDI tracks
+# SECTION 28
+#
+# LOAD MIDI
 # ============================================================
 
 print_midi_tracks(
     MIDI_FILE
 )
 
-
-# ============================================================
-# Build combined buzzer melody
-# ============================================================
 
 melody_events = (
     load_priority_melody_events(
@@ -1178,21 +1935,19 @@ melody_events = (
 )
 
 
-# ============================================================
-# Convert MIDI to per-frame buzzer frequencies
-# ============================================================
-
 frame_frequencies = (
     make_frame_frequencies(
         melody_events,
-        reported_frame_count,
-        fps
+        output_frame_count,
+        output_fps
     )
 )
 
 
 # ============================================================
-# MIDI statistics
+# SECTION 29
+#
+# MIDI STATISTICS
 # ============================================================
 
 nonzero_frequencies = (
@@ -1202,15 +1957,10 @@ nonzero_frequencies = (
 )
 
 
-if len(
-    nonzero_frequencies
-) > 0:
-
-    print(
-        f"Buzzer range: "
-        f"{nonzero_frequencies.min()}-"
-        f"{nonzero_frequencies.max()} Hz"
-    )
+if (
+    len(nonzero_frequencies)
+    > 0
+):
 
     audible_frames = int(
         np.count_nonzero(
@@ -1218,32 +1968,55 @@ if len(
         )
     )
 
+
     audible_percent = (
         audible_frames
-        / len(frame_frequencies)
+        / output_frame_count
         * 100.0
     )
 
+
     print(
-        f"Frames with buzzer audio: "
+        f"Buzzer range:     "
+        f"{nonzero_frequencies.min()}-"
+        f"{nonzero_frequencies.max()} Hz"
+    )
+
+
+    print(
+        f"Audio frames:     "
         f"{audible_frames}/"
-        f"{len(frame_frequencies)} "
+        f"{output_frame_count} "
         f"({audible_percent:.1f}%)"
     )
+
 
 else:
 
     print(
-        "WARNING: MIDI produced no "
-        "non-silent buzzer notes."
+        "WARNING: MIDI produced "
+        "no nonzero frequencies."
     )
 
 
 # ============================================================
-# Create VFP3 file
+# SECTION 30
+#
+# CREATE VFP3 FILE
 # ============================================================
 
 actual_frames = 0
+
+previous_custom_glyphs = None
+
+previous_screen_codes = None
+
+
+# Diagnostics
+
+total_custom_changes = 0
+
+total_screen_changes = 0
 
 
 with open(
@@ -1251,29 +2024,15 @@ with open(
     "wb"
 ) as output:
 
+
     # ========================================================
-    # Header
-    # ========================================================
-    #
-    # 0-3:
-    #     VFP3
-    #
-    # 4-5:
-    #     width
-    #
-    # 6-7:
-    #     height
-    #
-    # 8-11:
-    #     frame count
-    #
-    # 12-15:
-    #     FPS
+    # Write VFP3 header
     # ========================================================
 
     output.write(
         b"VFP3"
     )
+
 
     output.write(
         struct.pack(
@@ -1282,6 +2041,7 @@ with open(
         )
     )
 
+
     output.write(
         struct.pack(
             "<H",
@@ -1289,7 +2049,11 @@ with open(
         )
     )
 
-    # Placeholder frame count
+
+    # Placeholder frame count.
+    #
+    # Updated when processing finishes.
+
     output.write(
         struct.pack(
             "<I",
@@ -1297,98 +2061,177 @@ with open(
         )
     )
 
+
     output.write(
         struct.pack(
             "<f",
-            fps
+            output_fps
         )
     )
 
 
     # ========================================================
-    # Process each video frame
+    # Process each output frame
     # ========================================================
 
-    while True:
+    for output_frame_number in range(
+        output_frame_count
+    ):
 
-        ok, frame = (
-            cap.read()
+
+        # ----------------------------------------------------
+        # Determine desired source-video timestamp
+        # ----------------------------------------------------
+
+        output_time = (
+            output_frame_number
+            / output_fps
         )
 
+
+        source_frame_index = int(
+            round(
+                output_time
+                * source_fps
+            )
+        )
+
+
+        if (
+            source_frame_index
+            >= source_frame_count
+        ):
+
+            source_frame_index = (
+                source_frame_count
+                - 1
+            )
+
+
+        # ----------------------------------------------------
+        # Seek only when output FPS differs from source FPS.
+        #
+        # When FPS matches, sequential reading is faster.
+        # ----------------------------------------------------
+
+        if (
+            abs(
+                output_fps
+                - source_fps
+            )
+            < 0.0001
+        ):
+
+            ok, frame = (
+                cap.read()
+            )
+
+
+        else:
+
+            cap.set(
+                cv2.CAP_PROP_POS_FRAMES,
+                source_frame_index
+            )
+
+
+            ok, frame = (
+                cap.read()
+            )
+
+
         if not ok:
+
+            print(
+                "\nCould not read source frame."
+            )
+
             break
 
 
         # ====================================================
-        # Force 100x28
+        # Convert frame to VFD representation
         # ====================================================
 
-        frame = cv2.resize(
+        (
+            custom_glyphs,
+            screen_codes
+        ) = process_video_frame(
             frame,
-            (
-                WIDTH,
-                HEIGHT
-            ),
-            interpolation=cv2.INTER_AREA
+            previous_custom_glyphs
         )
 
 
         # ====================================================
-        # Grayscale
+        # Diagnostic:
+        #
+        # Count custom-glyph changes
         # ====================================================
 
-        gray = cv2.cvtColor(
-            frame,
-            cv2.COLOR_BGR2GRAY
-        )
+        if (
+            previous_custom_glyphs
+            is None
+        ):
 
-
-        # ====================================================
-        # Convert to monochrome
-        # ====================================================
-
-        bitmap = (
-            gray
-            >= THRESHOLD
-        )
-
-
-        # ====================================================
-        # Split into 80 5x7 cells
-        # ====================================================
-
-        cells = (
-            extract_cells(
-                bitmap
+            custom_changes = (
+                CUSTOM_COUNT
             )
-        )
 
 
-        # ====================================================
-        # Pick 16 custom glyphs
-        # ====================================================
+        else:
 
-        custom_glyphs = (
-            select_custom_glyphs(
-                cells
+            custom_changes = sum(
+                1
+                for old, new
+                in zip(
+                    previous_custom_glyphs,
+                    custom_glyphs
+                )
+                if old != new
             )
+
+
+        total_custom_changes += (
+            custom_changes
         )
 
 
         # ====================================================
-        # Choose display character for each cell
+        # Diagnostic:
+        #
+        # Count screen-code changes
         # ====================================================
 
-        screen_codes = (
-            assign_screen_codes(
-                cells,
-                custom_glyphs
+        if (
+            previous_screen_codes
+            is None
+        ):
+
+            screen_changes = (
+                CHAR_COUNT
             )
+
+
+        else:
+
+            screen_changes = sum(
+                1
+                for old, new
+                in zip(
+                    previous_screen_codes,
+                    screen_codes
+                )
+                if old != new
+            )
+
+
+        total_screen_changes += (
+            screen_changes
         )
 
 
         # ====================================================
-        # Write 16 custom glyphs
+        # Write 16 custom definitions
         #
         # 80 bytes
         # ====================================================
@@ -1403,7 +2246,7 @@ with open(
 
 
         # ====================================================
-        # Write 80 screen character codes
+        # Write 80 screen codes
         #
         # 80 bytes
         # ====================================================
@@ -1421,20 +2264,11 @@ with open(
         # 2 bytes
         # ====================================================
 
-        if (
-            actual_frames
-            < len(frame_frequencies)
-        ):
-
-            frequency = int(
-                frame_frequencies[
-                    actual_frames
-                ]
-            )
-
-        else:
-
-            frequency = 0
+        frequency = int(
+            frame_frequencies[
+                output_frame_number
+            ]
+        )
 
 
         output.write(
@@ -1446,33 +2280,66 @@ with open(
 
 
         # ====================================================
-        # Finished frame
+        # Save state for next frame
         # ====================================================
+
+        previous_custom_glyphs = list(
+            custom_glyphs
+        )
+
+
+        previous_screen_codes = list(
+            screen_codes
+        )
+
 
         actual_frames += 1
 
+
+        # ====================================================
+        # Progress
+        # ====================================================
 
         if (
             actual_frames % 100
             == 0
         ):
 
+            average_custom_changes = (
+                total_custom_changes
+                / actual_frames
+            )
+
+
+            average_screen_changes = (
+                total_screen_changes
+                / actual_frames
+            )
+
+
             print(
-                f"\rProcessed "
+                f"\r"
+                f"Processed "
                 f"{actual_frames}/"
-                f"{reported_frame_count} "
-                f"frames",
+                f"{output_frame_count}"
+                f" | "
+                f"glyph changes "
+                f"{average_custom_changes:.1f}/16"
+                f" | "
+                f"cell changes "
+                f"{average_screen_changes:.1f}/80",
                 end=""
             )
 
 
     # ========================================================
-    # Update real frame count
+    # Rewrite actual frame count
     # ========================================================
 
     output.seek(
         8
     )
+
 
     output.write(
         struct.pack(
@@ -1486,53 +2353,88 @@ cap.release()
 
 
 # ============================================================
-# Summary
+# SECTION 31
+#
+# FINAL STATISTICS
 # ============================================================
 
 print()
 print()
 
+
+if actual_frames > 0:
+
+    average_custom_changes = (
+        total_custom_changes
+        / actual_frames
+    )
+
+
+    average_screen_changes = (
+        total_screen_changes
+        / actual_frames
+    )
+
+
+else:
+
+    average_custom_changes = 0
+
+    average_screen_changes = 0
+
+
 print(
     "Finished."
 )
 
+print()
+
 print(
-    f"Frames:          "
+    f"Frames:                "
     f"{actual_frames}"
 )
 
 print(
-    f"Resolution:      "
+    f"Resolution:            "
     f"{WIDTH}x{HEIGHT}"
 )
 
 print(
-    f"FPS:             "
-    f"{fps:.3f}"
+    f"Output FPS:            "
+    f"{output_fps:.3f}"
 )
 
 print(
-    f"Built-in glyphs: "
+    f"ROM glyphs available:  "
     f"{len(BUILTINS)}"
 )
 
 print(
-    f"Custom glyphs:   "
+    f"Custom glyph slots:    "
     f"{CUSTOM_COUNT}"
 )
 
 print(
-    f"Bytes/frame:     "
+    f"Bytes/frame:           "
     f"{FRAME_BYTES}"
 )
 
 print(
-    f"Output:          "
+    f"Average glyph changes: "
+    f"{average_custom_changes:.2f}/16"
+)
+
+print(
+    f"Average cell changes:  "
+    f"{average_screen_changes:.2f}/80"
+)
+
+print(
+    f"Output file:           "
     f"{OUTPUT_FILE}"
 )
 
 print(
-    f"Frame data size: "
-    f"{actual_frames * FRAME_BYTES:,} "
-    f"bytes"
+    f"Frame data size:       "
+    f"{actual_frames * FRAME_BYTES:,} bytes"
 )
