@@ -8,9 +8,7 @@ For this project, the pipeline was used to play **Bad Apple!!** with synchronize
 
 ## Demo
 
-https://github.com/tlimato/bad_apple_vfd/raw/master/videoplayback.mp4
-
-https://github.com/tlimato/bad_apple_vfd/raw/master/videoplayback.mp4
+https://github.com/tlimato/bad_apple_vfd/raw/master/20260819_012437.mp4
 
 ---
 
